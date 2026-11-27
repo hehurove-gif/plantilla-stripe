@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+import { formatMXN, MAX_TICKETS_PER_ORDER } from "../../supabase/functions/_shared/foundation";
+import { ticketFoundationText } from "../lib/foundationConfig";
+import { buyTickets, fetchTicketTypes, type TicketType } from "../lib/checkout";
+
+export function TicketPicker() {
+  const [types, setTypes] = useState<TicketType[]>([]);
+  const [selected, setSelected] = useState<string>("");
+  const [qty, setQty] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    fetchTicketTypes()
+      .then((t) => { setTypes(t); setSelected(t[0]?.id ?? ""); })
+      .catch(() => setError("No se pudieron cargar los boletos"));
+  }, []);
+
+  const current = types.find((t) => t.id === selected);
+  const maxQty = Math.min(MAX_TICKETS_PER_ORDER, current?.remaining ?? MAX_TICKETS_PER_ORDER);
+  const total = (current?.price_cents ?? 0) * qty;
+
+  async function onBuy() {
+    if (!current) return;
+    setBusy(true); setError(null);
+    try { await buyTickets(current.id, qty); }
+    catch (e) { setError(e instanceof Error ? e.message : "Error"); setBusy(false); }
+  }
+
+  return (
+    <section className="ticket-picker" aria-label="Comprar boletos">
+      {types.map((t) => (
+        <label key={t.id} style={{ display: "block" }}>
+          <input type="radio" name="ticket" value={t.id} checked={selected === t.id}
+            disabled={t.remaining === 0}
+            onChange={() => { setSelected(t.id); setQty(1); }} />
+          {" "}{t.name} — {formatMXN(t.price_cents)}
+          {t.remaining === 0 ? " (agotado)" : t.remaining !== null ? ` (${t.remaining} disponibles)` : ""}
+        </label>
+      ))}
+
+      <label>
+        Cantidad{" "}
+        <input type="number" min={1} max={Math.max(1, maxQty)} value={qty}
+          onChange={(e) => setQty(Math.max(1, Math.min(maxQty, Number(e.target.value) || 1)))} />
+      </label>
+
+      <p>
+        Total: <strong>{formatMXN(total)}</strong>
+        <br />
+        <small>{ticketFoundationText}</small>
+      </p>
+
+      <button onClick={onBuy} disabled={busy || !current || maxQty < 1}>
+        {busy ? "Redirigiendo…" : "Comprar boletos"}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </section>
+  );
+}

@@ -1,0 +1,14 @@
+# Solo lo relevante a esta plantilla. Si el proyecto de Lovable ya tiene
+# config.toml, copia estos bloques al suyo.
+
+[functions.stripe-webhook]
+verify_jwt = false   # Stripe no manda JWT; se valida con la firma
+
+[functions.foundation-report]
+verify_jwt = false   # protegido con x-admin-token
+
+[functions.create-checkout]
+verify_jwt = true    # se llama con la anon key desde el front
+
+[functions.order-status]
+verify_jwt = true

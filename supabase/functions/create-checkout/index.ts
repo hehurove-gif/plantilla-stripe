@@ -1,0 +1,160 @@
+/**
+ * POST /functions/v1/create-checkout
+ *
+ * Body (boletos):   { "kind": "ticket",   "ticketTypeId": "<uuid>", "quantity": 2 }
+ * Body (donación):  { "kind": "donation", "amountCents": 50000, "displayName": "Ana" }
+ *
+ * Responde { url } → redirige al navegador a Stripe Checkout.
+ *
+ * El precio de los boletos se lee de la BD; nunca del cliente.
+ * Se crea una orden "pending"; el webhook la marca como pagada.
+ */
+import { admin, corsHeaders, foundationBasis, foundationBps, json, stripe } from "../_shared/clients.ts";
+import { MAX_TICKETS_PER_ORDER, validateDonationCents } from "../_shared/foundation.ts";
+
+const SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5173";
+const EVENT_NAME = Deno.env.get("EVENT_NAME") ?? "Evento";
+const FOUNDATION_NAME = Deno.env.get("FOUNDATION_NAME") ?? "la fundación";
+const SESSION_MINUTES = 30; // mínimo que permite Stripe
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: "JSON inválido" }, 400);
+  }
+
+  try {
+    if (body.kind === "ticket") return await ticketCheckout(body);
+    if (body.kind === "donation") return await donationCheckout(body);
+    return json({ error: "kind debe ser 'ticket' o 'donation'" }, 400);
+  } catch (err) {
+    console.error(err);
+    return json({ error: "No se pudo iniciar el pago" }, 500);
+  }
+});
+
+async function ticketCheckout(body: Record<string, unknown>) {
+  const ticketTypeId = String(body.ticketTypeId ?? "");
+  const quantity = Number(body.quantity ?? 1);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_TICKETS_PER_ORDER) {
+    return json({ error: `Cantidad entre 1 y ${MAX_TICKETS_PER_ORDER}` }, 400);
+  }
+
+  const { data: tt, error } = await admin
+    .from("ticket_types")
+    .select("id, name, price_cents, capacity, active")
+    .eq("id", ticketTypeId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!tt || !tt.active) return json({ error: "Boleto no disponible" }, 404);
+
+  // Cupo: cuenta pagados + pendientes recientes (sesiones aún abiertas).
+  if (tt.capacity !== null) {
+    const since = new Date(Date.now() - (SESSION_MINUTES + 5) * 60_000).toISOString();
+    const { data: rows, error: e2 } = await admin
+      .from("orders")
+      .select("quantity, status, created_at")
+      .eq("ticket_type_id", tt.id)
+      .or(`status.in.(paid,partially_refunded),and(status.eq.pending,created_at.gte.${since})`);
+    if (e2) throw e2;
+    const taken = (rows ?? []).reduce((s, r) => s + r.quantity, 0);
+    if (taken + quantity > tt.capacity) {
+      return json({ error: "Ya no hay suficientes boletos de este tipo" }, 409);
+    }
+  }
+
+  const bps = foundationBps();
+  const basis = foundationBasis();
+  const total = tt.price_cents * quantity;
+
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    currency: "mxn",
+    line_items: [{
+      quantity,
+      price_data: {
+        currency: "mxn",
+        unit_amount: tt.price_cents,
+        product_data: {
+          name: `${EVENT_NAME} · ${tt.name}`,
+          description: basis === "net"
+            ? `${bps / 100}% de tu boleto (después de comisiones de pago) se destina a ${FOUNDATION_NAME}`
+            : `${bps / 100}% de tu boleto se destina a ${FOUNDATION_NAME}`,
+        },
+      },
+    }],
+    payment_intent_data: { metadata: { kind: "ticket", ticket_type_id: tt.id } },
+    metadata: { kind: "ticket", ticket_type_id: tt.id, quantity: String(quantity) },
+    expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
+    success_url: `${SITE_URL}/gracias?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${SITE_URL}/?cancelado=1`,
+  });
+
+  const { error: insErr } = await admin.from("orders").insert({
+    kind: "ticket",
+    stripe_session_id: session.id,
+    ticket_type_id: tt.id,
+    quantity,
+    total_cents: total,
+    foundation_bps: bps,
+    foundation_basis: basis,
+    foundation_cents: 0, // el webhook lo calcula con la comisión real
+  });
+  if (insErr) throw insErr;
+
+  return json({ url: session.url });
+}
+
+async function donationCheckout(body: Record<string, unknown>) {
+  const amount = Number(body.amountCents);
+  const invalid = validateDonationCents(amount);
+  if (invalid) return json({ error: invalid }, 400);
+
+  const displayName = typeof body.displayName === "string"
+    ? body.displayName.trim().slice(0, 60) || null
+    : null;
+
+  const basis = foundationBasis();
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    currency: "mxn",
+    submit_type: "donate",
+    line_items: [{
+      quantity: 1,
+      price_data: {
+        currency: "mxn",
+        unit_amount: amount,
+        product_data: {
+          name: `Donación para ${FOUNDATION_NAME}`,
+          description: basis === "net"
+            ? "Tu donación, menos la comisión del procesador de pago, se entrega íntegra a la fundación"
+            : "El 100% de tu donación se entrega a la fundación",
+        },
+      },
+    }],
+    payment_intent_data: { metadata: { kind: "donation" } },
+    metadata: { kind: "donation" },
+    expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
+    success_url: `${SITE_URL}/gracias?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${SITE_URL}/?cancelado=1`,
+  });
+
+  const { error } = await admin.from("orders").insert({
+    kind: "donation",
+    stripe_session_id: session.id,
+    quantity: 1,
+    total_cents: amount,
+    foundation_bps: 10_000,
+    foundation_basis: basis,
+    foundation_cents: 0, // el webhook lo calcula con la comisión real
+    donor_display_name: displayName,
+  });
+  if (error) throw error;
+
+  return json({ url: session.url });
+}

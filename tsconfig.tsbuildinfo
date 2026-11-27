@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/components/DonationForm.tsx","./src/components/PiggyBank.tsx","./src/components/TicketPicker.tsx","./src/lib/checkout.ts","./src/lib/foundationConfig.ts","./src/lib/supabase.ts","./src/lib/usePiggyBank.ts","./src/pages/Gracias.tsx","./supabase/functions/_shared/foundation.ts","./tests/foundation.test.ts"],"version":"5.6.3"}
