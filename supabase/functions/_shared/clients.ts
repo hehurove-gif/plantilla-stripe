@@ -1,5 +1,5 @@
 import Stripe from "npm:stripe@17.7.0";
-import { createClient } from "npm:@supabase/supabase-js@2.49.4";
+import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { DEFAULT_FEE, type FeeConfig, type FoundationBasis, parseBasis, parseBps } from "./foundation.ts";
 
 export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
