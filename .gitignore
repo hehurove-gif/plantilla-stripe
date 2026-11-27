@@ -4,3 +4,4 @@ dist
 .env.local
 supabase/.env
 supabase/.temp
+*.tsbuildinfo
