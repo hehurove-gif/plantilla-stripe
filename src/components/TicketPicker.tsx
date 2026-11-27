@@ -2,8 +2,11 @@ import { useEffect, useState } from "react";
 import { formatMXN, MAX_TICKETS_PER_ORDER } from "../../supabase/functions/_shared/foundation";
 import { ticketFoundationText } from "../lib/foundationConfig";
 import { buyTickets, fetchTicketTypes, type TicketType } from "../lib/checkout";
+import { useSession } from "../lib/useSession";
+import { AuthForm } from "./AuthForm";
 
 export function TicketPicker() {
+  const session = useSession();
   const [types, setTypes] = useState<TicketType[]>([]);
   const [selected, setSelected] = useState<string>("");
   const [qty, setQty] = useState(1);
@@ -51,9 +54,13 @@ export function TicketPicker() {
         <small>{ticketFoundationText}</small>
       </p>
 
-      <button onClick={onBuy} disabled={busy || !current || maxQty < 1}>
-        {busy ? "Redirigiendo…" : "Comprar boletos"}
-      </button>
+      {session ? (
+        <button onClick={onBuy} disabled={busy || !current || maxQty < 1}>
+          {busy ? "Redirigiendo…" : "Comprar boletos"}
+        </button>
+      ) : session === null ? (
+        <AuthForm intro="Crea tu cuenta para comprar. Tu QR de entrada quedará ligado a ella." />
+      ) : null}
       {error && <p role="alert">{error}</p>}
     </section>
   );

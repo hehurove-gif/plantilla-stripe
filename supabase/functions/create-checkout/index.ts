@@ -1,7 +1,7 @@
 /**
  * POST /functions/v1/create-checkout
  *
- * Body (boletos):   { "kind": "ticket",   "ticketTypeId": "<uuid>", "quantity": 2 }
+ * Body (boletos):   { "kind": "ticket",   "ticketTypeId": "<uuid>", "quantity": 2 }   ← requiere sesión
  * Body (donación):  { "kind": "donation", "amountCents": 50000, "displayName": "Ana" }
  *
  * Responde { url } → redirige al navegador a Stripe Checkout.
@@ -11,6 +11,7 @@
  */
 import { admin, corsHeaders, foundationBasis, foundationBps, json, stripe } from "../_shared/clients.ts";
 import { MAX_TICKETS_PER_ORDER, validateDonationCents } from "../_shared/foundation.ts";
+import { type AuthedUser, getUser } from "../_shared/auth.ts";
 
 const SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5173";
 const EVENT_NAME = Deno.env.get("EVENT_NAME") ?? "Evento";
@@ -29,8 +30,13 @@ Deno.serve(async (req) => {
   }
 
   try {
-    if (body.kind === "ticket") return await ticketCheckout(body);
-    if (body.kind === "donation") return await donationCheckout(body);
+    const user = await getUser(req);
+    if (body.kind === "ticket") {
+      // El boleto queda ligado a la cuenta: de ahí sale el QR de entrada.
+      if (!user) return json({ error: "Inicia sesión para comprar boletos" }, 401);
+      return await ticketCheckout(body, user);
+    }
+    if (body.kind === "donation") return await donationCheckout(body, user);
     return json({ error: "kind debe ser 'ticket' o 'donation'" }, 400);
   } catch (err) {
     console.error(err);
@@ -38,7 +44,7 @@ Deno.serve(async (req) => {
   }
 });
 
-async function ticketCheckout(body: Record<string, unknown>) {
+async function ticketCheckout(body: Record<string, unknown>, user: AuthedUser) {
   const ticketTypeId = String(body.ticketTypeId ?? "");
   const quantity = Number(body.quantity ?? 1);
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_TICKETS_PER_ORDER) {
@@ -88,8 +94,10 @@ async function ticketCheckout(body: Record<string, unknown>) {
         },
       },
     }],
-    payment_intent_data: { metadata: { kind: "ticket", ticket_type_id: tt.id } },
-    metadata: { kind: "ticket", ticket_type_id: tt.id, quantity: String(quantity) },
+    customer_email: user.email ?? undefined,
+    client_reference_id: user.id,
+    payment_intent_data: { metadata: { kind: "ticket", ticket_type_id: tt.id, user_id: user.id } },
+    metadata: { kind: "ticket", ticket_type_id: tt.id, quantity: String(quantity), user_id: user.id },
     expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
     success_url: `${SITE_URL}/gracias?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${SITE_URL}/?cancelado=1`,
@@ -97,6 +105,7 @@ async function ticketCheckout(body: Record<string, unknown>) {
 
   const { error: insErr } = await admin.from("orders").insert({
     kind: "ticket",
+    user_id: user.id,
     stripe_session_id: session.id,
     ticket_type_id: tt.id,
     quantity,
@@ -110,7 +119,7 @@ async function ticketCheckout(body: Record<string, unknown>) {
   return json({ url: session.url });
 }
 
-async function donationCheckout(body: Record<string, unknown>) {
+async function donationCheckout(body: Record<string, unknown>, user: AuthedUser | null) {
   const amount = Number(body.amountCents);
   const invalid = validateDonationCents(amount);
   if (invalid) return json({ error: invalid }, 400);
@@ -137,8 +146,10 @@ async function donationCheckout(body: Record<string, unknown>) {
         },
       },
     }],
-    payment_intent_data: { metadata: { kind: "donation" } },
-    metadata: { kind: "donation" },
+    customer_email: user?.email ?? undefined,
+    client_reference_id: user?.id,
+    payment_intent_data: { metadata: { kind: "donation", user_id: user?.id ?? "" } },
+    metadata: { kind: "donation", user_id: user?.id ?? "" },
     expires_at: Math.floor(Date.now() / 1000) + SESSION_MINUTES * 60,
     success_url: `${SITE_URL}/gracias?session_id={CHECKOUT_SESSION_ID}`,
     cancel_url: `${SITE_URL}/?cancelado=1`,
@@ -146,6 +157,7 @@ async function donationCheckout(body: Record<string, unknown>) {
 
   const { error } = await admin.from("orders").insert({
     kind: "donation",
+    user_id: user?.id ?? null,
     stripe_session_id: session.id,
     quantity: 1,
     total_cents: amount,

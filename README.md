@@ -6,6 +6,9 @@ Plantilla para vender **entradas a un evento** con Stripe, donde:
 - Las **donaciones** van **100%** a la fundación, menos la comisión de Stripe.
 - El cálculo neto o bruto se cambia con una variable (`FOUNDATION_BASIS`). Ver "Reglas de cálculo".
 - Una **alcancía** muestra en vivo: 10% de boletos + donaciones.
+- Los compradores **se registran**; cada usuario tiene **un QR de entrada** (su ID firmado) que da acceso a tantas personas como boletos pagados tenga.
+- La interfaz **valida el pago con el servidor** (no confía en la URL de regreso) y muestra "✓ Pago confirmado".
+- **Escáner para staff** en `/staff/escanear` con control de cupo a prueba de escaneos dobles.
 - **No hay transferencias automáticas.** Todo el dinero entra a la cuenta de Stripe del organizador. La plantilla funciona como libro contable: cuánto se le debe a la fundación y de dónde sale, para entregar el cheque al final.
 
 Stack pensado para integrarse con un proyecto de **Lovable**: React + Vite + TypeScript + Supabase (Postgres + Edge Functions). El diseño es mínimo a propósito.
@@ -41,15 +44,27 @@ supabase/
     stripe-webhook/           confirma pagos, OXXO, expirados y reembolsos
     order-status/             estado de la orden para la página de "Gracias"
     foundation-report/        reporte JSON/CSV para el cheque (protegido con token)
+    my-pass/                  QR firmado + boletos + historial de pagos del usuario
+    check-in/                 consulta/registra accesos (solo staff)
+    _shared/pass.ts           firma HMAC del QR
+    _shared/orders.ts         confirmación de pago compartida (webhook + order-status)
+    _shared/auth.ts           usuario y rol desde el JWT
   config.toml                 verify_jwt por función
 src/
   components/PiggyBank.tsx    alcancía (cerdito SVG + barra apilada + desglose)
   components/TicketPicker.tsx selección de boletos
   components/DonationForm.tsx donación con montos sugeridos
-  pages/Gracias.tsx           regreso desde Stripe
+  pages/Gracias.tsx           regreso desde Stripe: verifica el pago y muestra el QR
+  pages/MiBoleto.tsx          /mi-boleto — QR de entrada y pagos
+  pages/Escanear.tsx          /staff/escanear — control de acceso con cámara
+  components/EntryQR.tsx      QR con logo al centro (descargable)
+  components/MyPassCard.tsx   QR + boletos restantes + tabla de pagos
+  components/AuthForm.tsx     registro / inicio de sesión
+  lib/qrRender.ts             render portado de hehurove-gif/QR
+public/qr-logo.svg            logo provisional del QR
   lib/checkout.ts             llamadas a las funciones y vistas
   lib/usePiggyBank.ts         hook con tiempo real + polling de respaldo
-tests/foundation.test.ts      pruebas de los cálculos
+tests/                        pruebas de cálculos y de la firma del QR
 ```
 
 ## Reglas de cálculo
@@ -96,6 +111,8 @@ supabase functions deploy create-checkout
 supabase functions deploy order-status
 supabase functions deploy stripe-webhook --no-verify-jwt
 supabase functions deploy foundation-report --no-verify-jwt
+supabase functions deploy my-pass
+supabase functions deploy check-in
 ```
 
 ### 4. Webhook en Stripe
@@ -122,6 +139,40 @@ Tarjeta de prueba: `4242 4242 4242 4242`, cualquier fecha futura y CVC.
 5. Agrega la ruta `/gracias` en react-router.
 6. Reestiliza con Tailwind/shadcn: los componentes tienen `className` y `data-part` para eso.
 
+## Usuarios, QR de entrada y acceso
+
+### Cómo funciona
+1. El usuario **crea su cuenta** (Supabase Auth, correo + contraseña). Un trigger crea su fila en `public.profiles`.
+2. Para comprar boletos **debe tener sesión**: la orden queda ligada a su `user_id`. Las donaciones pueden ser anónimas.
+3. Al regresar de Stripe, `/gracias` **no asume que pagó**: consulta `order-status`, que pregunta a Stripe y confirma la orden aunque el webhook no haya llegado. Estados: verificando → ✓ pagado / en proceso (OXXO) / no se completó / reembolsado.
+4. Con al menos un boleto pagado, `my-pass` devuelve su QR. El QR es **uno por usuario**: si compra 3 boletos (en una o varias compras), el mismo QR deja pasar a 3 personas.
+5. En la puerta, el staff escanea, ve nombre + boletos restantes, elige cuántos entran y confirma.
+
+### Contenido del QR
+```
+EVT1.<user_id>.<firma HMAC-SHA256 de 128 bits>
+```
+El ID del usuario no es secreto, por eso va firmado con `PASS_QR_SECRET`: nadie puede generar un QR válido con el ID de otra persona. Si el secreto se filtra, cámbialo y todos los QR se regeneran (los viejos dejan de servir). Es determinista: el usuario ve siempre el mismo QR.
+
+### Seguridad del acceso
+- `perform_check_in()` bloquea la fila del usuario: probado con 10 escaneos simultáneos sobre un QR de 1 entrada → entra exactamente 1.
+- Los usuarios solo pueden leer su perfil y cambiar su nombre; **no** su rol. No pueden leer `orders` ni `check_ins` directamente.
+- Un reembolso **parcial** no reduce los accesos automáticamente (Stripe no indica qué boletos). Uno total sí.
+
+### Dar rol de staff
+El staff se registra normal y luego, en el SQL editor de Supabase:
+```sql
+update public.profiles set role = 'staff' where email = 'puerta1@ejemplo.com';
+```
+
+### Cambiar el logo del QR
+Reemplaza `public/qr-logo.svg` o define `VITE_QR_LOGO_URL` (imagen cuadrada, mismo dominio o con CORS para que funcione "Descargar QR"). El QR usa corrección de errores H, así que el logo (~20%) no afecta la lectura. Colores y forma (`square` / `rounded` / `circle`) son props de `<EntryQR>`.
+
+### Configuración de Supabase Auth
+- Authentication → URL Configuration: agrega el dominio del sitio a *Redirect URLs* (para el correo de confirmación).
+- Si "Confirm email" está activo, el usuario debe confirmar antes de iniciar sesión (el formulario ya lo indica).
+- Secret nuevo: `PASS_QR_SECRET` (`openssl rand -base64 48`).
+
 ## Pagar a la fundación (cheque)
 
 ```bash
@@ -140,10 +191,13 @@ El campo `totals.total_cents` es el monto del cheque (ya neto de comisiones si `
 - [ ] Definir política de reembolsos y mostrarla en la página.
 - [ ] Validar con contador cómo se facturan los boletos y si la fundación emite recibos deducibles por las donaciones (eso define si hay que pedir RFC al donar).
 - [ ] Cambiar `ADMIN_REPORT_TOKEN` por uno largo y aleatorio.
+- [ ] Definir `PASS_QR_SECRET` y guardarlo en un gestor de secretos.
+- [ ] Probar el escáner en los celulares del staff (requiere HTTPS) y con poca luz.
+- [ ] Dar rol `staff` a las cuentas de la puerta.
 
 ## Decisiones pendientes
 
 1. **10% neto o bruto (por confirmar).** Implementado como neto. Se cambia con `FOUNDATION_BASIS`.
 2. **Comisión en donaciones.** Se descuenta de la donación. Una mejora posible es una casilla "Agregar $X para cubrir comisiones" para que la fundación reciba el monto completo.
-3. **Boletos con QR / nominales.** La plantilla vende y registra; no genera ni valida boletos en la entrada.
+3. **QR por usuario vs. por boleto.** Hoy es uno por usuario con N accesos. Si quieren boletos nominales (un QR por persona, transferibles), se agrega una tabla `tickets` y se firma el id del boleto en lugar del usuario.
 4. **Sobreventa.** El cupo se revisa al abrir el checkout contando pagados + sesiones abiertas de los últimos 35 minutos. Sirve para eventos medianos; con preventas masivas conviene una reserva atómica en la BD.

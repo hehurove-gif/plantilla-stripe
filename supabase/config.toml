@@ -12,3 +12,9 @@ verify_jwt = true    # se llama con la anon key desde el front
 
 [functions.order-status]
 verify_jwt = true
+
+[functions.my-pass]
+verify_jwt = true
+
+[functions.check-in]
+verify_jwt = true    # además valida role staff/admin dentro de la función

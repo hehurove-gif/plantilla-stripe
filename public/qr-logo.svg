@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- Logo provisional. Reemplázalo por el de la organización (PNG o SVG cuadrado). -->
+  <rect width="100" height="100" rx="18" fill="#d6336c"/>
+  <path d="M50 76 C22 58 18 42 26 32 C34 22 46 26 50 36 C54 26 66 22 74 32 C82 42 78 58 50 76 Z" fill="#ffffff"/>
+</svg>

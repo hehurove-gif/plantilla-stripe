@@ -19,13 +19,49 @@ export type PiggyBankTotals = {
   last_payment_at: string | null;
 };
 
+export type OrderStatusValue = "pending" | "paid" | "expired" | "refunded" | "partially_refunded";
+
 export type OrderStatus = {
   kind: "ticket" | "donation";
-  status: "pending" | "paid" | "expired" | "refunded" | "partially_refunded";
+  status: OrderStatusValue;
   quantity: number;
   total_cents: number;
   foundation_cents: number;
+  ticket_type_name: string | null;
+  paid_at: string | null;
+  /** Stripe ya confirmó el cobro y se está terminando de registrar. */
+  payment_confirmed_by_stripe: boolean;
 };
+
+export type MyPass = {
+  user: { id: string; email: string | null; full_name: string | null };
+  qr: string | null;
+  tickets: { allowed: number; used: number; remaining: number };
+  orders: Array<{
+    id: string;
+    kind: "ticket" | "donation";
+    status: OrderStatusValue;
+    quantity: number;
+    total_cents: number;
+    foundation_cents: number;
+    ticket_type_name: string | null;
+    paid_at: string | null;
+    created_at: string;
+  }>;
+};
+
+export type CheckInResult =
+  | { valid: false; reason: string; attendee?: { full_name: string | null; email: string | null } }
+  | {
+    valid: true;
+    attendee: { full_name: string | null; email: string | null };
+    allowed: number;
+    used: number;
+    remaining: number;
+    admitted: number;
+    rejected: boolean;
+    history: Array<{ people: number; created_at: string }>;
+  };
 
 async function redirectToCheckout(body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke<{ url?: string; error?: string }>(
@@ -74,11 +110,36 @@ export async function fetchPiggyBank(): Promise<PiggyBankTotals> {
   };
 }
 
+export class NotFoundError extends Error {}
+
 export async function fetchOrderStatus(sessionId: string): Promise<OrderStatus> {
   const { data, error } = await supabase.functions.invoke<OrderStatus>(
     `order-status?session_id=${encodeURIComponent(sessionId)}`,
     { method: "GET" },
   );
-  if (error || !data) throw error ?? new Error("Sin datos");
+  if (error) {
+    const status = (error as { context?: Response }).context?.status;
+    if (status === 404 || status === 400) throw new NotFoundError("Orden no encontrada");
+    throw error;
+  }
+  if (!data) throw new Error("Sin datos");
   return data;
 }
+
+async function invokeOrThrow<T>(name: string, options: Parameters<typeof supabase.functions.invoke>[1]): Promise<T> {
+  const { data, error } = await supabase.functions.invoke<T>(name, options);
+  if (error) {
+    let msg = error.message;
+    try { msg = (await error.context.json()).error ?? msg; } catch { /* nada */ }
+    throw new Error(msg);
+  }
+  if (!data) throw new Error("Sin datos");
+  return data;
+}
+
+/** QR y pagos del usuario con sesión iniciada. */
+export const fetchMyPass = () => invokeOrThrow<MyPass>("my-pass", { method: "GET" });
+
+/** Staff: people = 0 consulta, people = N registra la entrada. */
+export const checkIn = (qr: string, people = 0) =>
+  invokeOrThrow<CheckInResult>("check-in", { body: { qr, people } });
