@@ -92,6 +92,8 @@ Ejemplo con un boleto de $350 pagado con tarjeta (comisión ≈ $18.10):
 
 ## Instalación
 
+> Guía detallada con costos, pantallas de Supabase/Stripe, pruebas y paso a producción: **[docs/GUIA-SUPABASE-STRIPE.md](docs/GUIA-SUPABASE-STRIPE.md)**.
+
 ### 1. Base de datos
 ```bash
 supabase link --project-ref <ref>
@@ -109,8 +111,8 @@ supabase secrets set --env-file supabase/.env
 ```bash
 supabase functions deploy create-checkout
 supabase functions deploy order-status
-supabase functions deploy stripe-webhook --no-verify-jwt
-supabase functions deploy foundation-report --no-verify-jwt
+supabase functions deploy stripe-webhook
+supabase functions deploy foundation-report
 supabase functions deploy my-pass
 supabase functions deploy check-in
 ```

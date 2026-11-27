@@ -1,5 +1,10 @@
 # Solo lo relevante a esta plantilla. Si el proyecto de Lovable ya tiene
 # config.toml, copia estos bloques al suyo.
+#
+# verify_jwt = true  → Supabase exige un JWT de usuario antes de ejecutar.
+# verify_jwt = false → la función valida por su cuenta (firma, token o sesión).
+# Las funciones públicas van en false porque el navegador sin sesión manda la
+# llave pública (sb_publishable_…), que no es un JWT.
 
 [functions.stripe-webhook]
 verify_jwt = false   # Stripe no manda JWT; se valida con la firma
@@ -8,13 +13,13 @@ verify_jwt = false   # Stripe no manda JWT; se valida con la firma
 verify_jwt = false   # protegido con x-admin-token
 
 [functions.create-checkout]
-verify_jwt = true    # se llama con la anon key desde el front
+verify_jwt = false   # donar no requiere sesión; comprar boletos sí (se valida adentro)
 
 [functions.order-status]
-verify_jwt = true
+verify_jwt = false   # página de "Gracias", puede no haber sesión
 
 [functions.my-pass]
-verify_jwt = true
+verify_jwt = true    # siempre con sesión iniciada
 
 [functions.check-in]
-verify_jwt = true    # además valida role staff/admin dentro de la función
+verify_jwt = true    # sesión de staff; además valida el rol adentro

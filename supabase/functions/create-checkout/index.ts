@@ -58,14 +58,17 @@ async function ticketCheckout(body: Record<string, unknown>, user: AuthedUser) {
   if (error) throw error;
   if (!tt || !tt.active) return json({ error: "Boleto no disponible" }, 404);
 
-  // Cupo: cuenta pagados + pendientes recientes (sesiones aún abiertas).
+  // Cupo: cuenta pagados + pendientes que todavía pueden pagarse:
+  //  - sesiones de Checkout abiertas (creadas hace < 35 min), y
+  //  - fichas de OXXO emitidas (tienen payment intent; duran hasta 5 días).
+  //    Si la ficha vence, el webhook marca la orden "expired" y libera el lugar.
   if (tt.capacity !== null) {
     const since = new Date(Date.now() - (SESSION_MINUTES + 5) * 60_000).toISOString();
     const { data: rows, error: e2 } = await admin
       .from("orders")
       .select("quantity, status, created_at")
       .eq("ticket_type_id", tt.id)
-      .or(`status.in.(paid,partially_refunded),and(status.eq.pending,created_at.gte.${since})`);
+      .or(`status.in.(paid,partially_refunded),and(status.eq.pending,created_at.gte.${since}),and(status.eq.pending,stripe_payment_intent_id.not.is.null)`);
     if (e2) throw e2;
     const taken = (rows ?? []).reduce((s, r) => s + r.quantity, 0);
     if (taken + quantity > tt.capacity) {

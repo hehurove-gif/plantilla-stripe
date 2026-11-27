@@ -6,10 +6,32 @@ export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   httpClient: Stripe.createFetchHttpClient(),
 });
 
-/** Cliente con service role: salta RLS. Úsalo SOLO en Edge Functions. */
+/**
+ * Llave con permisos de servidor (salta RLS). Supabase la inyecta sola en
+ * las Edge Functions; el nombre depende del sistema de llaves del proyecto:
+ * - llaves legacy:  SUPABASE_SERVICE_ROLE_KEY
+ * - llaves nuevas:  SUPABASE_SECRET_KEYS (JSON) o SUPABASE_SECRET_KEY
+ */
+function serverKey(): string {
+  const legacy = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (legacy) return legacy;
+  const single = Deno.env.get("SUPABASE_SECRET_KEY");
+  if (single) return single;
+  const many = Deno.env.get("SUPABASE_SECRET_KEYS");
+  if (many) {
+    try {
+      const keys = JSON.parse(many) as Record<string, string>;
+      const key = keys.default ?? Object.values(keys)[0];
+      if (key) return key;
+    } catch { /* formato inesperado */ }
+  }
+  throw new Error("No se encontró la llave de servidor de Supabase en el entorno");
+}
+
+/** Cliente con permisos de servidor: salta RLS. Úsalo SOLO en Edge Functions. */
 export const admin = createClient(
   Deno.env.get("SUPABASE_URL")!,
-  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+  serverKey(),
   { auth: { persistSession: false } },
 );
 

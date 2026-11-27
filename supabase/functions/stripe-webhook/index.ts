@@ -12,7 +12,7 @@
  * la única que hace crecer la alcancía. Es idempotente: si Stripe reenvía
  * un evento, el resultado es el mismo.
  *
- * Desplegar con:  supabase functions deploy stripe-webhook --no-verify-jwt
+ * Desplegar con:  supabase functions deploy stripe-webhook
  */
 import Stripe from "npm:stripe@17.7.0";
 import { admin, stripe } from "../_shared/clients.ts";
@@ -46,8 +46,18 @@ Deno.serve(async (req) => {
       case "checkout.session.completed":
       case "checkout.session.async_payment_succeeded": {
         const s = event.data.object as Stripe.Checkout.Session;
-        if (s.payment_status === "paid") await reconcileSession(s.id);
-        // Si es OXXO, payment_status llega "unpaid": se espera al async_payment_succeeded.
+        if (s.payment_status === "paid") {
+          await reconcileSession(s.id);
+        } else {
+          // OXXO: la ficha se emitió pero aún no se paga. Se guarda el payment
+          // intent para que la orden siga apartando su lugar en el cupo.
+          // El pago llega con async_payment_succeeded (o vence con _failed).
+          const piId = typeof s.payment_intent === "string" ? s.payment_intent : s.payment_intent?.id;
+          if (piId) {
+            await admin.from("orders").update({ stripe_payment_intent_id: piId })
+              .eq("stripe_session_id", s.id).eq("status", "pending");
+          }
+        }
         break;
       }
       case "checkout.session.async_payment_failed":
