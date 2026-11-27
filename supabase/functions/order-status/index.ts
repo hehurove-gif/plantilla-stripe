@@ -5,12 +5,10 @@
  * Stripe directamente y la confirma: así el usuario ve "pagado" aunque
  * el webhook tarde. No devuelve datos personales.
  */
-import { admin, corsHeaders, json } from "../_shared/clients.ts";
+import { admin, serveWithCors, json } from "../_shared/clients.ts";
 import { FeeNotReadyError, reconcileSession } from "../_shared/orders.ts";
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-
+serveWithCors(async (req) => {
   const sessionId = new URL(req.url).searchParams.get("session_id") ?? "";
   if (!/^cs_(test|live)_[A-Za-z0-9]+$/.test(sessionId)) {
     return json({ error: "session_id inválido" }, 400);

@@ -9,7 +9,7 @@
  * El precio de los boletos se lee de la BD; nunca del cliente.
  * Se crea una orden "pending"; el webhook la marca como pagada.
  */
-import { admin, corsHeaders, foundationBasis, foundationBps, json, stripe } from "../_shared/clients.ts";
+import { admin, serveWithCors, foundationBasis, foundationBps, json, stripe } from "../_shared/clients.ts";
 import { MAX_TICKETS_PER_ORDER, validateDonationCents } from "../_shared/foundation.ts";
 import { type AuthedUser, getUser } from "../_shared/auth.ts";
 
@@ -18,8 +18,7 @@ const EVENT_NAME = Deno.env.get("EVENT_NAME") ?? "Evento";
 const FOUNDATION_NAME = Deno.env.get("FOUNDATION_NAME") ?? "la fundación";
 const SESSION_MINUTES = 30; // mínimo que permite Stripe
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+serveWithCors(async (req) => {
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
 
   let body: Record<string, unknown>;

@@ -9,13 +9,11 @@
  *   orders: [{ id, kind, status, quantity, total_cents, foundation_cents, ticket_type_name, paid_at, created_at }]
  * }
  */
-import { admin, corsHeaders, json } from "../_shared/clients.ts";
+import { admin, serveWithCors, json } from "../_shared/clients.ts";
 import { getUser, passSecret } from "../_shared/auth.ts";
 import { signPass } from "../_shared/pass.ts";
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
-
+serveWithCors(async (req) => {
   const user = await getUser(req);
   if (!user) return json({ error: "Inicia sesión" }, 401);
 

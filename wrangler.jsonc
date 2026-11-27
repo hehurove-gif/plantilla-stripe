@@ -1,0 +1,22 @@
+{
+  // Sitio estático en Cloudflare Workers (assets). El backend sigue en
+  // Supabase (BD, Auth, Edge Functions) y Stripe.
+  //
+  // Workers Builds (conectado a GitHub):
+  //   Build command:  npm run build
+  //   Deploy command: npx wrangler deploy
+  //   Variables de BUILD: VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, etc. (ver README)
+  "name": "plantilla-stripe",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./dist",
+    // /gracias, /mi-boleto y /staff/escanear funcionan al recargar o al
+    // regresar de Stripe: cualquier ruta sin archivo sirve index.html.
+    "not_found_handling": "single-page-application"
+  },
+  "observability": {
+    "logs": { "enabled": true, "invocation_logs": true, "persist": true }
+  }
+  // Dominio propio (cuando lo tengan en Cloudflare), descomenta:
+  // "routes": [{ "pattern": "boletos.ejemplo.com", "custom_domain": true }]
+}

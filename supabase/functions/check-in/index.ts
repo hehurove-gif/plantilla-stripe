@@ -10,12 +10,11 @@
  *   history: [{ people, created_at }] }
  * { valid: false, reason: "..." }
  */
-import { admin, corsHeaders, json } from "../_shared/clients.ts";
+import { admin, serveWithCors, json } from "../_shared/clients.ts";
 import { getUser, isStaff, passSecret } from "../_shared/auth.ts";
 import { verifyPass } from "../_shared/pass.ts";
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+serveWithCors(async (req) => {
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
 
   const staff = await getUser(req);

@@ -5,3 +5,5 @@ dist
 supabase/.env
 supabase/.temp
 *.tsbuildinfo
+.wrangler
+.dev.vars

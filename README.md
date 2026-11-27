@@ -130,6 +130,69 @@ stripe listen --forward-to https://<ref>.supabase.co/functions/v1/stripe-webhook
 ```
 Tarjeta de prueba: `4242 4242 4242 4242`, cualquier fecha futura y CVC.
 
+## Desplegar en Cloudflare
+
+El **sitio** (React) se sirve desde un Worker de Cloudflare con assets estáticos. El **backend** sigue en Supabase (BD, Auth, Edge Functions) y Stripe; Cloudflare no guarda llaves secretas.
+
+```
+Navegador ──► Cloudflare Worker (dist/: HTML, JS, logo)
+    │
+    ├──► Supabase Edge Functions (create-checkout, my-pass, check-in, …) ──► Stripe
+    └──► Stripe Checkout ──► webhook ──► Supabase
+```
+
+### 1. Conectar el repo (Workers Builds)
+Cloudflare → Workers & Pages → Create → Import a repository → este repo.
+
+| Campo | Valor |
+|---|---|
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Root directory | `/` |
+
+### 2. Variables de BUILD en Cloudflare
+Settings → Build → Variables and secrets. Vite las incrusta en el JS al compilar: **si cambias una, vuelve a desplegar.**
+
+| Variable | Ejemplo | Obligatoria |
+|---|---|---|
+| `VITE_SUPABASE_URL` | `https://xxxx.supabase.co` | Sí, el build falla sin ella |
+| `VITE_SUPABASE_ANON_KEY` | `eyJ...` (es pública, va en el navegador) | Sí |
+| `VITE_FOUNDATION_TICKET_BPS` | `1000` | No (default 10%) |
+| `VITE_FOUNDATION_BASIS` | `net` | No (default net) |
+| `VITE_FOUNDATION_GOAL_CENTS` | `5000000` | No |
+| `VITE_QR_LOGO_URL` | `/qr-logo.svg` | No |
+| `NODE_VERSION` | `20` | Recomendada |
+
+> Nunca pongas aquí `STRIPE_SECRET_KEY`, `PASS_QR_SECRET` ni la service role key: todo lo que empieza con `VITE_` termina visible en el navegador.
+
+### 3. Apuntar Supabase al dominio de Cloudflare
+Con la URL que te dé Cloudflare (p. ej. `https://plantilla-stripe.<cuenta>.workers.dev`):
+
+```bash
+supabase secrets set \
+  SITE_URL=https://plantilla-stripe.<cuenta>.workers.dev \
+  ALLOWED_ORIGIN="https://plantilla-stripe.<cuenta>.workers.dev,https://*-plantilla-stripe.<cuenta>.workers.dev"
+```
+- `SITE_URL`: a dónde regresa Stripe después de pagar (`/gracias`) o cancelar.
+- `ALLOWED_ORIGIN`: dominios que pueden llamar a las funciones. Acepta lista separada por comas y `*` como comodín de subdominio (la segunda entrada cubre las URLs de preview de Cloudflare).
+- Supabase → Authentication → URL Configuration: pon el dominio en **Site URL** y en **Redirect URLs** (correo de confirmación).
+
+### 4. Dominio propio (opcional)
+Cuando el dominio esté en Cloudflare, descomenta `routes` en `wrangler.jsonc` (p. ej. `boletos.ejemplo.com`), y actualiza `SITE_URL`, `ALLOWED_ORIGIN` y las URLs de Supabase Auth. Usa un subdominio, no una subruta (`ejemplo.com/boletos`): las rutas internas asumen la raíz.
+
+### Qué ya resuelve la configuración
+- **Rutas de SPA:** `/gracias`, `/mi-boleto` y `/staff/escanear` funcionan al recargar y al regresar de Stripe (`not_found_handling: single-page-application`).
+- **Headers** (`public/_headers`): `Permissions-Policy` permite la cámara solo en este sitio (escáner), `X-Frame-Options`, `nosniff`, caché inmutable para `/assets/*` y `index.html` sin caché para que cada deploy se vea al momento.
+- **HTTPS:** obligatorio para la cámara; `workers.dev` y los dominios de Cloudflare ya lo tienen.
+- **Build seguro:** si faltan las variables de Supabase, el build falla en vez de publicar un sitio roto.
+
+### Probar localmente como en Cloudflare
+```bash
+cp .env.example .env    # llena VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY
+npm run preview:cf      # build + wrangler dev en http://localhost:8787
+npm run deploy          # deploy manual (requiere `npx wrangler login`)
+```
+
 ## Integrar en el proyecto de Lovable
 
 1. Copia `supabase/migrations/*` y `supabase/functions/*` al repo de Lovable.
@@ -186,7 +249,7 @@ El campo `totals.total_cents` es el monto del cheque (ya neto de comisiones si `
 ## Antes de producción
 
 - [ ] Cambiar a llaves `sk_live_` y crear el webhook en modo live.
-- [ ] `ALLOWED_ORIGIN` y `SITE_URL` con el dominio real.
+- [ ] `ALLOWED_ORIGIN` y `SITE_URL` con el dominio real de Cloudflare (sin `*`).
 - [ ] Activar OXXO / tarjetas en Stripe → Settings → Payment methods (Checkout los muestra solo).
 - [ ] Definir política de reembolsos y mostrarla en la página.
 - [ ] Validar con contador cómo se facturan los boletos y si la fundación emite recibos deducibles por las donaciones (eso define si hay que pedir RFC al donar).
