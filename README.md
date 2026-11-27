@@ -2,9 +2,9 @@
 
 Plantilla para vender **entradas a un evento** con Stripe, donde:
 
-- **10% de cada boleto** se aparta para la fundación, calculado sobre el **neto** (después de la comisión de Stripe).
-- Las **donaciones** van **100%** a la fundación, menos la comisión de Stripe.
-- El cálculo neto o bruto se cambia con una variable (`FOUNDATION_BASIS`). Ver "Reglas de cálculo".
+- El comprador ve el desglose **precio + seguro de accidentes + cargo por servicio** (el cargo cubre la comisión de Stripe).
+- **10% del precio del boleto** va a la fundación; sobre el resto se aplica un % de comisión configurable.
+- Las **donaciones** van a la fundación menos la comisión de Stripe (configurable).
 - Una **alcancía** muestra en vivo: 10% de boletos + donaciones.
 - Los compradores **se registran**; cada usuario tiene **un QR de entrada** (su ID firmado) que da acceso a tantas personas como boletos pagados tenga.
 - La interfaz **valida el pago con el servidor** (no confía en la URL de regreso) y muestra "✓ Pago confirmado".
@@ -22,7 +22,7 @@ Comprador ──► Stripe Checkout ──► Cuenta Stripe del organizador ─�
                     │
                     └─► webhook ──► tabla orders (status = paid)
                                        │
-                                       ├─ boleto:   foundation_cents = 10% × (total − comisión Stripe)
+                                       ├─ boleto:   foundation_cents = 10% × precio del boleto
                                        └─ donación: foundation_cents = total − comisión Stripe
                                        │
                                        ▼
@@ -69,26 +69,44 @@ tests/                        pruebas de cálculos y de la firma del QR
 
 ## Reglas de cálculo
 
+### Boletos: precio + seguro + cargo por servicio
+
+Lo que ve el comprador (aquí y en la página de pago de Stripe, renglón por renglón):
+
+| Concepto | Ejemplo | De dónde sale |
+|---|---|---|
+| Precio | $100.00 | `ticket_types.price_cents` × cantidad |
+| Seguro de accidentes | $50.00 | `ticket_types.insurance_cents` × cantidad (0 = no se muestra) |
+| Cargo por servicio | $10.17 | Calculado para que, tras la comisión de Stripe (3.6% + $3 + IVA), entren completos precio + seguro |
+| **Por pagar** | **$160.17** | Lo que se cobra en Stripe |
+
+Cómo se reparte el **precio** del boleto ($100):
+
+| A quién | Regla | Ejemplo con comisión de 5% |
+|---|---|---|
+| Fundación | `FOUNDATION_TICKET_BPS` (10%) del precio | $10.00 |
+| Comisión | `COMMISSION_BPS` sobre lo que queda tras la fundación | 5% de $90 = $4.50 |
+| Organizador | El resto | $85.50 |
+
+- El **seguro** no se reparte: se registra aparte porque se le debe a la aseguradora.
+- El **cargo por servicio** paga la comisión real de Stripe. Es una estimación con la tarifa de tarjeta nacional; con tarjeta internacional u OXXO la comisión real varía unos centavos. Esa diferencia la gana o absorbe el organizador, **nunca la fundación**.
+- Con `PASS_FEES_TO_BUYER=false` no se cobra cargo por servicio y el organizador absorbe la comisión. La fundación sigue recibiendo el 10% del precio.
+
+### Donaciones
+| `FOUNDATION_BASIS` | La fundación recibe |
+|---|---|
+| `net` (default) | La donación menos la comisión real de Stripe |
+| `gross` | El 100%; el organizador absorbe la comisión |
+
+### Otras reglas
 | Concepto | Regla |
 |---|---|
 | Montos | Siempre en **centavos** (enteros). $350.00 = `35000` |
-| Comisión | La **real** que cobra Stripe (`balance_transaction.fee`, incluye IVA). Se lee en el webhook y se guarda en `stripe_fee_cents` |
-| Boleto (`net`, default) | `round((total − comisión) × 10%)` |
-| Donación (`net`, default) | `total − comisión` |
-| Con `gross` | Igual, pero sin restar la comisión (la absorbe el organizador) |
-| Reembolso | Stripe **no devuelve su comisión**, así que la base queda en `total − reembolsado − comisión` (nunca negativa) |
-| Configuración | `FOUNDATION_TICKET_BPS` (1000 = 10%) y `FOUNDATION_BASIS` (`net` / `gross`). Ambas se guardan **por orden**, así que cambiarlas no altera ventas pasadas |
+| Comisión de Stripe | Se guarda la **real** de cada pago (`stripe_fee_cents`), leída en el webhook |
+| Reembolso parcial | Fundación y comisión se recalculan en proporción a lo que quedó cobrado. Stripe no devuelve su comisión |
+| Historial | Porcentajes y montos se guardan **por orden**: cambiar la configuración no altera ventas pasadas |
 
-Ejemplo con un boleto de $350 pagado con tarjeta (comisión ≈ $18.10):
-
-| | `net` | `gross` |
-|---|---|---|
-| Fundación | $33.19 | $35.00 |
-| Organizador (después de comisión) | $298.71 | $296.90 |
-
-> Si confirman que el 10% es sobre bruto: cambia `FOUNDATION_BASIS=gross` (y `VITE_FOUNDATION_BASIS=gross`) en los secrets. No hay que tocar código. Afecta solo a las ventas nuevas. Si ya hubo ventas, avísame y hago una migración para recalcularlas.
->
-> Hoy la misma variable controla boletos y donaciones. Si deciden que los boletos sean brutos pero las donaciones netas, se separa en dos variables.
+El reporte (`foundation_report`) cuadra cada peso: **cobrado = comisión Stripe + fundación + comisión + seguro + organizador**.
 
 ## Instalación
 
@@ -160,7 +178,9 @@ Settings → Build → Variables and secrets. Vite las incrusta en el JS al comp
 | `VITE_SUPABASE_URL` | `https://xxxx.supabase.co` | Sí, el build falla sin ella |
 | `VITE_SUPABASE_ANON_KEY` | `eyJ...` (es pública, va en el navegador) | Sí |
 | `VITE_FOUNDATION_TICKET_BPS` | `1000` | No (default 10%) |
-| `VITE_FOUNDATION_BASIS` | `net` | No (default net) |
+| `VITE_FOUNDATION_BASIS` | `net` | No (default net, solo donaciones) |
+| `VITE_PASS_FEES_TO_BUYER` | `true` | No (default true) |
+| `VITE_INSURANCE_LABEL` | `Seguro de accidentes` | No |
 | `VITE_FOUNDATION_GOAL_CENTS` | `5000000` | No |
 | `VITE_QR_LOGO_URL` | `/qr-logo.svg` | No |
 | `NODE_VERSION` | `20` | Recomendada |
@@ -262,7 +282,7 @@ El campo `totals.total_cents` es el monto del cheque (ya neto de comisiones si `
 
 ## Decisiones pendientes
 
-1. **10% neto o bruto (por confirmar).** Implementado como neto. Se cambia con `FOUNDATION_BASIS`.
+1. **% de comisión sobre el 90%** (`COMMISSION_BPS`) y quién la recibe: por confirmar. Hoy está en 0.
 2. **Comisión en donaciones.** Se descuenta de la donación. Una mejora posible es una casilla "Agregar $X para cubrir comisiones" para que la fundación reciba el monto completo.
 3. **QR por usuario vs. por boleto.** Hoy es uno por usuario con N accesos. Si quieren boletos nominales (un QR por persona, transferibles), se agrega una tabla `tickets` y se firma el id del boleto en lugar del usuario.
 4. **Sobreventa.** El cupo se revisa al abrir el checkout contando pagados + sesiones abiertas de los últimos 35 minutos. Sirve para eventos medianos; con preventas masivas conviene una reserva atómica en la BD.

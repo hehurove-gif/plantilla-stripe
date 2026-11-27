@@ -8,6 +8,7 @@ export type TicketType = {
   capacity: number | null;
   sold: number;
   remaining: number | null;
+  insurance_cents: number;
 };
 
 export type PiggyBankTotals = {
@@ -26,6 +27,9 @@ export type OrderStatus = {
   status: OrderStatusValue;
   quantity: number;
   total_cents: number;
+  ticket_subtotal_cents: number | null;
+  insurance_cents: number;
+  service_fee_cents: number;
   foundation_cents: number;
   ticket_type_name: string | null;
   paid_at: string | null;
@@ -43,6 +47,9 @@ export type MyPass = {
     status: OrderStatusValue;
     quantity: number;
     total_cents: number;
+    ticket_subtotal_cents: number | null;
+    insurance_cents: number;
+    service_fee_cents: number;
     foundation_cents: number;
     ticket_type_name: string | null;
     paid_at: string | null;

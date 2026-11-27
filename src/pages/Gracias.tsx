@@ -5,6 +5,7 @@ import { useSession } from "../lib/useSession";
 import { useMyPass } from "../lib/useMyPass";
 import { MyPassCard } from "../components/MyPassCard";
 import { PiggyBank } from "../components/PiggyBank";
+import { PriceBreakdown } from "../components/PriceBreakdown";
 
 const MAX_TRIES = 20; // ~1 min con backoff
 const delay = (n: number) => Math.min(1000 * 1.3 ** n, 5000);
@@ -112,8 +113,18 @@ function PaymentResult({ order, gaveUp, notFound }: { order: OrderStatus | null;
     <section data-state="paid" role="status">
       <h1 style={{ color: "#2b8a3e" }}>✓ ¡Pago confirmado!</h1>
       {order.kind === "ticket" ? (
-        <p>Compraste {order.quantity} × {order.ticket_type_name ?? "boleto"} por {formatMXN(order.total_cents)}.
-          {" "}{formatMXN(order.foundation_cents)} van a la fundación. Te llegará el recibo por correo.</p>
+        <>
+          <PriceBreakdown
+            quantity={order.quantity}
+            ticketName={order.ticket_type_name}
+            ticketSubtotalCents={order.ticket_subtotal_cents ?? order.total_cents}
+            insuranceCents={order.insurance_cents}
+            serviceFeeCents={order.service_fee_cents}
+            totalCents={order.total_cents}
+            totalLabel="Pagado"
+          />
+          <p>{formatMXN(order.foundation_cents)} del precio de tu boleto van a la fundación. Te llegará el recibo por correo.</p>
+        </>
       ) : (
         <p>Donaste {formatMXN(order.total_cents)}. {formatMXN(order.foundation_cents)} llegan a la fundación. ¡Gracias!</p>
       )}

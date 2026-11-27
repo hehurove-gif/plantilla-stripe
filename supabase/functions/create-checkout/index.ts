@@ -9,14 +9,18 @@
  * El precio de los boletos se lee de la BD; nunca del cliente.
  * Se crea una orden "pending"; el webhook la marca como pagada.
  */
-import { admin, serveWithCors, foundationBasis, foundationBps, json, stripe } from "../_shared/clients.ts";
-import { MAX_TICKETS_PER_ORDER, validateDonationCents } from "../_shared/foundation.ts";
+import {
+  admin, commissionBps, feeConfig, foundationBasis, foundationBps, json, passFeesToBuyer, serveWithCors, stripe,
+} from "../_shared/clients.ts";
+import { MAX_TICKETS_PER_ORDER, quoteTickets, validateDonationCents } from "../_shared/foundation.ts";
 import { type AuthedUser, getUser } from "../_shared/auth.ts";
 
 const SITE_URL = Deno.env.get("SITE_URL") ?? "http://localhost:5173";
 const EVENT_NAME = Deno.env.get("EVENT_NAME") ?? "Evento";
 const FOUNDATION_NAME = Deno.env.get("FOUNDATION_NAME") ?? "la fundación";
 const SESSION_MINUTES = 30; // mínimo que permite Stripe
+const INSURANCE_LABEL = Deno.env.get("INSURANCE_LABEL") ?? "Seguro de accidentes";
+const SERVICE_FEE_LABEL = Deno.env.get("SERVICE_FEE_LABEL") ?? "Cargo por servicio";
 
 serveWithCors(async (req) => {
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
@@ -52,7 +56,7 @@ async function ticketCheckout(body: Record<string, unknown>, user: AuthedUser) {
 
   const { data: tt, error } = await admin
     .from("ticket_types")
-    .select("id, name, price_cents, capacity, active")
+    .select("id, name, price_cents, insurance_cents, capacity, active")
     .eq("id", ticketTypeId)
     .maybeSingle();
   if (error) throw error;
@@ -77,25 +81,54 @@ async function ticketCheckout(body: Record<string, unknown>, user: AuthedUser) {
   }
 
   const bps = foundationBps();
-  const basis = foundationBasis();
-  const total = tt.price_cents * quantity;
+  const commission = commissionBps();
+  const q = quoteTickets({
+    unitPriceCents: tt.price_cents,
+    unitInsuranceCents: tt.insurance_cents,
+    quantity,
+    foundationBps: bps,
+    commissionBps: commission,
+    passFeesToBuyer: passFeesToBuyer(),
+    fee: feeConfig(),
+  });
+
+  // Stripe Checkout muestra este desglose renglón por renglón.
+  const line_items = [{
+    quantity,
+    price_data: {
+      currency: "mxn",
+      unit_amount: tt.price_cents,
+      product_data: {
+        name: `${EVENT_NAME} · ${tt.name}`,
+        description: `${bps / 100}% del precio de tu boleto se destina a ${FOUNDATION_NAME}`,
+      },
+    },
+  }];
+  if (q.unitInsuranceCents > 0) {
+    line_items.push({
+      quantity,
+      price_data: {
+        currency: "mxn",
+        unit_amount: q.unitInsuranceCents,
+        product_data: { name: INSURANCE_LABEL, description: "Por participante" },
+      },
+    });
+  }
+  if (q.serviceFeeCents > 0) {
+    line_items.push({
+      quantity: 1,
+      price_data: {
+        currency: "mxn",
+        unit_amount: q.serviceFeeCents,
+        product_data: { name: SERVICE_FEE_LABEL, description: "Comisiones de procesamiento de pago e IVA" },
+      },
+    });
+  }
 
   const session = await stripe.checkout.sessions.create({
     mode: "payment",
     currency: "mxn",
-    line_items: [{
-      quantity,
-      price_data: {
-        currency: "mxn",
-        unit_amount: tt.price_cents,
-        product_data: {
-          name: `${EVENT_NAME} · ${tt.name}`,
-          description: basis === "net"
-            ? `${bps / 100}% de tu boleto (después de comisiones de pago) se destina a ${FOUNDATION_NAME}`
-            : `${bps / 100}% de tu boleto se destina a ${FOUNDATION_NAME}`,
-        },
-      },
-    }],
+    line_items,
     customer_email: user.email ?? undefined,
     client_reference_id: user.id,
     payment_intent_data: { metadata: { kind: "ticket", ticket_type_id: tt.id, user_id: user.id } },
@@ -111,10 +144,13 @@ async function ticketCheckout(body: Record<string, unknown>, user: AuthedUser) {
     stripe_session_id: session.id,
     ticket_type_id: tt.id,
     quantity,
-    total_cents: total,
+    total_cents: q.totalCents,
+    ticket_subtotal_cents: q.ticketSubtotalCents,
+    insurance_cents: q.insuranceCents,
+    service_fee_cents: q.serviceFeeCents,
     foundation_bps: bps,
-    foundation_basis: basis,
-    foundation_cents: 0, // el webhook lo calcula con la comisión real
+    commission_bps: commission,
+    foundation_cents: 0, // el webhook lo confirma cuando Stripe cobra
   });
   if (insErr) throw insErr;
 

@@ -1,6 +1,6 @@
 import Stripe from "npm:stripe@17.7.0";
 import { admin, stripe } from "./clients.ts";
-import { computeFoundationCents, type FoundationBasis, type OrderKind } from "./foundation.ts";
+import { type FoundationBasis, type OrderKind, orderSplit } from "./foundation.ts";
 
 export type OrderStatus = "pending" | "paid" | "expired" | "refunded" | "partially_refunded";
 
@@ -15,7 +15,7 @@ export type OrderStatus = "pending" | "paid" | "expired" | "refunded" | "partial
 export async function reconcileSession(sessionId: string): Promise<OrderStatus> {
   const { data: order, error } = await admin
     .from("orders")
-    .select("id, kind, status, foundation_bps, foundation_basis")
+    .select("id, kind, status, foundation_bps, foundation_basis, commission_bps, ticket_subtotal_cents")
     .eq("stripe_session_id", sessionId)
     .maybeSingle();
   if (error) throw error;
@@ -41,7 +41,8 @@ export async function reconcileSession(sessionId: string): Promise<OrderStatus> 
   const basis = order.foundation_basis as FoundationBasis;
   const fee = bt?.fee;
 
-  if (basis === "net" && fee == null) {
+  // La comisión real solo cambia el cálculo en donaciones netas.
+  if (order.kind === "donation" && basis === "net" && fee == null) {
     // Sin comisión no se puede calcular el neto. El webhook lanza error y
     // Stripe reintenta; order-status muestra "verificando".
     throw new FeeNotReadyError(sessionId);
@@ -51,13 +52,15 @@ export async function reconcileSession(sessionId: string): Promise<OrderStatus> 
     status: "paid",
     stripe_payment_intent_id: pi?.id ?? null,
     total_cents: total,
-    foundation_cents: computeFoundationCents({
+    ...splitColumns(orderSplit({
       kind: order.kind as OrderKind,
       totalCents: total,
+      ticketSubtotalCents: order.ticket_subtotal_cents ?? undefined,
       feeCents: fee ?? 0,
-      bps: order.foundation_bps,
+      foundationBps: order.foundation_bps,
+      commissionBps: order.commission_bps,
       basis,
-    }),
+    })),
     stripe_fee_cents: fee ?? null,
     customer_email: s.customer_details?.email ?? null,
     customer_name: s.customer_details?.name ?? null,
@@ -67,6 +70,10 @@ export async function reconcileSession(sessionId: string): Promise<OrderStatus> 
 
   if (updated?.length) await notifyPiggyBank(); // solo quien ganó la carrera avisa
   return "paid";
+}
+
+export function splitColumns(s: { foundationCents: number; commissionCents: number }) {
+  return { foundation_cents: s.foundationCents, commission_cents: s.commissionCents };
 }
 
 export class FeeNotReadyError extends Error {

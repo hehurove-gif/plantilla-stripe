@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { formatMXN, MAX_TICKETS_PER_ORDER } from "../../supabase/functions/_shared/foundation";
-import { ticketFoundationText } from "../lib/foundationConfig";
+import { formatMXN, MAX_TICKETS_PER_ORDER, quoteTickets } from "../../supabase/functions/_shared/foundation";
+import { FEE, PASS_FEES_TO_BUYER, TICKET_BPS, ticketFoundationText } from "../lib/foundationConfig";
+import { PriceBreakdown } from "./PriceBreakdown";
 import { buyTickets, fetchTicketTypes, type TicketType } from "../lib/checkout";
 import { useSession } from "../lib/useSession";
 import { AuthForm } from "./AuthForm";
@@ -21,7 +22,16 @@ export function TicketPicker() {
 
   const current = types.find((t) => t.id === selected);
   const maxQty = Math.min(MAX_TICKETS_PER_ORDER, current?.remaining ?? MAX_TICKETS_PER_ORDER);
-  const total = (current?.price_cents ?? 0) * qty;
+  const quote = current
+    ? quoteTickets({
+      unitPriceCents: current.price_cents,
+      unitInsuranceCents: current.insurance_cents ?? 0,
+      quantity: qty,
+      foundationBps: TICKET_BPS,
+      passFeesToBuyer: PASS_FEES_TO_BUYER,
+      fee: FEE,
+    })
+    : null;
 
   async function onBuy() {
     if (!current) return;
@@ -48,11 +58,17 @@ export function TicketPicker() {
           onChange={(e) => setQty(Math.max(1, Math.min(maxQty, Number(e.target.value) || 1)))} />
       </label>
 
-      <p>
-        Total: <strong>{formatMXN(total)}</strong>
-        <br />
-        <small>{ticketFoundationText}</small>
-      </p>
+      {quote && (
+        <PriceBreakdown
+          quantity={qty}
+          ticketName={current?.name}
+          ticketSubtotalCents={quote.ticketSubtotalCents}
+          insuranceCents={quote.insuranceCents}
+          serviceFeeCents={quote.serviceFeeCents}
+          totalCents={quote.totalCents}
+          note={`${ticketFoundationText}: ${formatMXN(quote.foundationCents)}`}
+        />
+      )}
 
       {session ? (
         <button onClick={onBuy} disabled={busy || !current || maxQty < 1}>

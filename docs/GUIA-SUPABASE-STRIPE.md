@@ -30,12 +30,22 @@ Sin renta mensual. Se cobra por transacción exitosa, **más IVA**:
 | Contracargo (disputa) | $150 MXN por disputa |
 | Reembolso | Sin costo, pero **Stripe no devuelve la comisión original** |
 
-**Ejemplo:** 500 boletos de $350 con tarjeta nacional
-- Comisión por boleto: (3.6% × $350 + $3) × 1.16 de IVA ≈ **$18.10**
-- Total de comisiones: ≈ **$9,050 MXN** de $175,000 cobrados (5.2%)
-- Con `FOUNDATION_BASIS=net`, la fundación recibe 10% de lo que queda: ≈ **$33.19 por boleto**
+**En los boletos, la comisión la paga el comprador** con el "cargo por servicio":
 
-La plantilla usa la comisión **real** que reporta Stripe en cada pago, no una estimación.
+| | Por boleto |
+|---|---|
+| Precio | $100.00 |
+| Seguro de accidentes | $50.00 |
+| Cargo por servicio (cubre a Stripe) | $10.17 |
+| **Paga el cliente** | **$160.17** |
+| Stripe se queda con | ≈ $10.17 |
+| Fundación (10% del precio) | $10.00 |
+| Aseguradora | $50.00 |
+| Queda (antes de comisión) | $90.00 |
+
+En **donaciones**, con `FOUNDATION_BASIS=net`, la comisión sale de la donación: de $250 llegan ≈ $236.08 a la fundación.
+
+La plantilla registra la comisión **real** de Stripe en cada pago, no una estimación.
 
 ### Cloudflare (sitio web)
 
@@ -86,7 +96,8 @@ Verifica en **Table Editor** que existan `ticket_types`, `orders`, `profiles` y 
 | Columna | Ejemplo | Nota |
 |---|---|---|
 | name | General | Lo ve el comprador y aparece en Stripe |
-| price_cents | 35000 | **En centavos**: $350.00 = 35000. Mínimo 1000 |
+| price_cents | 10000 | Precio del boleto **en centavos**: $100.00 = 10000. Mínimo 1000. El 10% para la fundación se calcula sobre este |
+| insurance_cents | 5000 | Seguro de accidentes por persona, en centavos. 0 = no se cobra |
 | capacity | 500 | Vacío = sin límite |
 | active | true | false = deja de venderse |
 | sort_order | 1 | Orden en pantalla |
@@ -115,7 +126,9 @@ Crea `supabase/.env` (ya está en `.gitignore`, **nunca lo subas**):
 STRIPE_SECRET_KEY=sk_test_...          # Parte B, paso B3
 STRIPE_WEBHOOK_SECRET=whsec_...        # Parte B, paso B4
 FOUNDATION_TICKET_BPS=1000             # 10%
-FOUNDATION_BASIS=net                   # net = descuenta comisión de Stripe
+FOUNDATION_BASIS=net                   # solo donaciones: net = descuenta comisión de Stripe
+COMMISSION_BPS=0                       # % de comisión sobre el precio menos la fundación (500 = 5%)
+PASS_FEES_TO_BUYER=true                # el comprador paga el cargo por servicio
 SITE_URL=https://plantilla-stripe.<cuenta>.workers.dev
 ALLOWED_ORIGIN=https://plantilla-stripe.<cuenta>.workers.dev,https://*-plantilla-stripe.<cuenta>.workers.dev
 EVENT_NAME=Nombre del evento
@@ -242,8 +255,8 @@ Tarjetas de prueba de Stripe (cualquier fecha futura y cualquier CVC):
 | # | Prueba | Resultado esperado |
 |---|---|---|
 | 1 | Registrarse | Llega el correo de confirmación; aparece en `profiles` |
-| 2 | Comprar 2 boletos con `4242…` | `/gracias` muestra "✓ ¡Pago confirmado!" y el QR |
-| 3 | Revisar la alcancía | Subió 10% del neto de la compra |
+| 2 | Comprar 2 boletos con `4242…` | Stripe muestra precio, seguro y cargo por servicio; `/gracias` muestra "✓ ¡Pago confirmado!", el desglose y el QR |
+| 3 | Revisar la alcancía | Subió 10% del precio de los boletos (sin seguro ni cargo) |
 | 4 | Volver a la página principal | Aviso "✓ Ya tienes 2 boletos pagados" |
 | 5 | Donar $250 | La alcancía sube $250 menos la comisión |
 | 6 | Cancelar en la página de Stripe | Regresa con "El pago se canceló"; no se cobra nada |

@@ -25,7 +25,7 @@ serveWithCors(async (req) => {
 
   const { data, error } = await admin
     .from("orders")
-    .select("kind, status, quantity, total_cents, foundation_cents, paid_at, ticket_types(name)")
+    .select("kind, status, quantity, total_cents, ticket_subtotal_cents, insurance_cents, service_fee_cents, foundation_cents, paid_at, ticket_types(name)")
     .eq("stripe_session_id", sessionId)
     .maybeSingle();
   if (error) return json({ error: "Error" }, 500);

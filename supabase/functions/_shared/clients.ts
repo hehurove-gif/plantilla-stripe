@@ -1,6 +1,6 @@
 import Stripe from "npm:stripe@17.7.0";
 import { createClient } from "npm:@supabase/supabase-js@2.49.4";
-import { type FoundationBasis, parseBasis } from "./foundation.ts";
+import { DEFAULT_FEE, type FeeConfig, type FoundationBasis, parseBasis, parseBps } from "./foundation.ts";
 
 export const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   httpClient: Stripe.createFetchHttpClient(),
@@ -45,9 +45,28 @@ export function foundationBps(): number {
   return n;
 }
 
-/** "net" (descuenta comisión de Stripe) o "gross". Ver _shared/foundation.ts */
+/** Solo donaciones: "net" (descuenta comisión de Stripe) o "gross". */
 export function foundationBasis(): FoundationBasis {
   return parseBasis(Deno.env.get("FOUNDATION_BASIS"));
+}
+
+/** % de comisión sobre lo que queda del precio del boleto tras la fundación. 0 = sin comisión. */
+export function commissionBps(): number {
+  return parseBps(Deno.env.get("COMMISSION_BPS"), 0, "COMMISSION_BPS");
+}
+
+/** true (default): el comprador paga un "cargo por servicio" que cubre la comisión de Stripe. */
+export function passFeesToBuyer(): boolean {
+  return (Deno.env.get("PASS_FEES_TO_BUYER") ?? "true").toLowerCase() !== "false";
+}
+
+/** Tarifa de Stripe con la que se calcula el cargo por servicio. */
+export function feeConfig(): FeeConfig {
+  return {
+    pctBps: parseBps(Deno.env.get("STRIPE_FEE_PCT_BPS"), DEFAULT_FEE.pctBps, "STRIPE_FEE_PCT_BPS"),
+    fixedCents: Number(Deno.env.get("STRIPE_FEE_FIXED_CENTS") ?? DEFAULT_FEE.fixedCents),
+    ivaBps: parseBps(Deno.env.get("STRIPE_FEE_IVA_BPS"), DEFAULT_FEE.ivaBps, "STRIPE_FEE_IVA_BPS"),
+  };
 }
 
 /**

@@ -20,7 +20,7 @@ serveWithCors(async (req) => {
   const [{ data: profile }, { data: orders, error: e1 }, { data: summary, error: e2 }] = await Promise.all([
     admin.from("profiles").select("full_name").eq("id", user.id).maybeSingle(),
     admin.from("orders")
-      .select("id, kind, status, quantity, total_cents, foundation_cents, paid_at, created_at, ticket_types(name)")
+      .select("id, kind, status, quantity, total_cents, ticket_subtotal_cents, insurance_cents, service_fee_cents, foundation_cents, paid_at, created_at, ticket_types(name)")
       .eq("user_id", user.id)
       .neq("status", "expired")
       .order("created_at", { ascending: false }),

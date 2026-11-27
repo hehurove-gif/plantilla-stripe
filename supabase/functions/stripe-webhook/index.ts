@@ -16,9 +16,9 @@
  */
 import Stripe from "npm:stripe@17.7.0";
 import { admin, stripe } from "../_shared/clients.ts";
-import { notifyPiggyBank, reconcileSession } from "../_shared/orders.ts";
+import { notifyPiggyBank, reconcileSession, splitColumns } from "../_shared/orders.ts";
 import {
-  computeFoundationCents,
+  orderSplit,
   type FoundationBasis,
   type OrderKind,
 } from "../_shared/foundation.ts";
@@ -91,7 +91,7 @@ async function applyRefund(charge: Stripe.Charge) {
 
   const { data: order, error } = await admin
     .from("orders")
-    .select("id, kind, total_cents, foundation_bps, foundation_basis, stripe_fee_cents")
+    .select("id, kind, total_cents, ticket_subtotal_cents, foundation_bps, foundation_basis, commission_bps, stripe_fee_cents")
     .eq("stripe_payment_intent_id", piId)
     .maybeSingle();
   if (error) throw error;
@@ -103,14 +103,16 @@ async function applyRefund(charge: Stripe.Charge) {
   const { error: upErr } = await admin.from("orders").update({
     refunded_cents: refunded,
     status: refunded >= order.total_cents ? "refunded" : "partially_refunded",
-    foundation_cents: computeFoundationCents({
+    ...splitColumns(orderSplit({
       kind: order.kind as OrderKind,
       totalCents: order.total_cents,
+      ticketSubtotalCents: order.ticket_subtotal_cents ?? undefined,
       refundedCents: Math.min(refunded, order.total_cents),
       feeCents: order.stripe_fee_cents ?? 0,
-      bps: order.foundation_bps,
+      foundationBps: order.foundation_bps,
+      commissionBps: order.commission_bps,
       basis: order.foundation_basis as FoundationBasis,
-    }),
+    })),
   }).eq("id", order.id);
   if (upErr) throw upErr;
 
