@@ -6,6 +6,20 @@ import { buyTickets, fetchTicketTypes, type TicketType } from "../lib/checkout";
 import { useSession } from "../lib/useSession";
 import { AuthForm } from "./AuthForm";
 
+// La selección sobrevive al viaje a Google/Apple y de regreso (solo en esta pestaña).
+const SELECTION_KEY = "ticket-picker:selection";
+
+function loadSelection(): { id: string; qty: number } | null {
+  try {
+    const raw = sessionStorage.getItem(SELECTION_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+
+function saveSelection(id: string, qty: number) {
+  try { sessionStorage.setItem(SELECTION_KEY, JSON.stringify({ id, qty })); } catch { /* sin storage */ }
+}
+
 export function TicketPicker() {
   const session = useSession();
   const [types, setTypes] = useState<TicketType[]>([]);
@@ -16,7 +30,17 @@ export function TicketPicker() {
 
   useEffect(() => {
     fetchTicketTypes()
-      .then((t) => { setTypes(t); setSelected(t[0]?.id ?? ""); })
+      .then((t) => {
+        setTypes(t);
+        const saved = loadSelection();
+        const match = saved && t.find((x) => x.id === saved.id && x.remaining !== 0);
+        if (match) {
+          setSelected(match.id);
+          setQty(Math.max(1, Math.min(saved.qty, MAX_TICKETS_PER_ORDER, match.remaining ?? MAX_TICKETS_PER_ORDER)));
+        } else {
+          setSelected(t[0]?.id ?? "");
+        }
+      })
       .catch(() => setError("No se pudieron cargar los boletos"));
   }, []);
 
@@ -75,7 +99,10 @@ export function TicketPicker() {
           {busy ? "Redirigiendo…" : "Comprar boletos"}
         </button>
       ) : session === null ? (
-        <AuthForm intro="Crea tu cuenta para comprar. Tu QR de entrada quedará ligado a ella." />
+        <AuthForm
+          intro="Crea tu cuenta o inicia sesión para comprar. Tu QR de entrada quedará ligado a ella."
+          onBeforeRedirect={() => saveSelection(selected, qty)}
+        />
       ) : null}
       {error && <p role="alert">{error}</p>}
     </section>

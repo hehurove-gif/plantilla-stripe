@@ -116,6 +116,42 @@ Verifica en **Table Editor** que existan `ticket_types`, `orders`, `profiles` y 
 - El correo que trae Supabase por defecto tiene un límite muy bajo de envíos por hora. Para la venta real configura un SMTP propio (Resend, SendGrid, Amazon SES o el de Google Workspace de KOA). Si no, los correos de confirmación dejarán de llegar en cuanto se registren varias personas a la vez.
 - Opcional: en **Templates** traduce al español el correo de confirmación.
 
+### A5b. Iniciar sesión con Google (y otros)
+
+Con un proveedor activado, el comprador da **un clic** en "Continuar con Google", elige su cuenta y regresa al sitio con sesión iniciada. Si no tenía cuenta, se crea en ese momento, con nombre y correo tomados de Google. Si ya había elegido boletos, los encuentra igual al regresar.
+
+Los botones que aparecen se controlan con la variable de **build** de Cloudflare `VITE_AUTH_PROVIDERS` (default: `google`). Por ejemplo, `google,apple,facebook`. **Activa cada proveedor en Supabase antes de agregarlo a la variable**; si no, el botón regresa con el mensaje "Ese método de inicio de sesión no está activado todavía".
+
+`VITE_AUTH_EMAIL=false` oculta el registro con correo y contraseña. Si hay proveedores, el formulario de correo queda plegado tras "Usar mi correo".
+
+#### Google (recomendado, gratis)
+1. En [Google Cloud Console](https://console.cloud.google.com/) crea o elige un proyecto (p. ej. "KOA Boletos").
+2. **Google Auth Platform**:
+   - **Branding**: nombre de la app (lo verá el usuario: "Continuar a *KOA Boletos*"), correo de soporte y logo.
+   - **Audience**: tipo **External**. Mientras esté "En pruebas", solo entran los correos que agregues como testers. Para la venta real, **publícala** (con los permisos básicos no requiere revisión de Google).
+   - **Data Access**: agrega el scope `openid` (correo y perfil ya vienen por defecto).
+3. **Clients → Create client → Web application**:
+   - **Authorized JavaScript origins**: `https://plantilla-stripe.<cuenta>.workers.dev` (y tu dominio propio cuando lo tengas). Para pruebas locales, `http://localhost:5173`.
+   - **Authorized redirect URIs**: la URL de *callback* que muestra Supabase en Authentication → Sign In / Providers → Google. Tiene la forma `https://xxxx.supabase.co/auth/v1/callback`.
+4. Copia el **Client ID** y el **Client Secret**.
+5. En Supabase → **Authentication → Sign In / Providers → Google**: actívalo y pega ambos valores.
+6. Confirma que la URL del sitio esté en **Redirect URLs** (A5). El usuario regresa a la misma página desde la que dio clic.
+
+#### Otros proveedores
+Todos siguen la misma idea: crear una app en el portal de desarrolladores del proveedor, poner como *redirect URI* el callback de Supabase y pegar ID y secreto en Supabase.
+
+| Proveedor | Valor en `VITE_AUTH_PROVIDERS` | Notas |
+|---|---|---|
+| Apple | `apple` | Requiere cuenta de **Apple Developer** (de pago). El usuario puede ocultar su correo y no compartir su nombre; entonces el escáner muestra su correo de relay |
+| Facebook | `facebook` | App en Meta for Developers con "Facebook Login". Para el público general, la app debe pasar a modo **Live** |
+| Microsoft | `azure` | Registro de app en Microsoft Entra (cuentas personales y de trabajo) |
+| Discord | `discord` | Útil si el público viene de la comunidad de eSports de KOA |
+
+#### Qué pasa con las cuentas
+- **Mismo correo, distinto método:** si alguien se registró con correo y luego entra con Google usando ese mismo correo (verificado), Supabase lo trata como la **misma cuenta**: conserva sus boletos y su QR.
+- **Nombre en el QR y en el escáner:** se toma de Google, Facebook, Microsoft o Discord automáticamente. El usuario puede cambiarlo después.
+- **Staff:** también puede entrar con Google. El rol de staff se da igual (A9), con el correo de su cuenta de Google.
+
 ### A6. Revisar Realtime (alcancía en vivo)
 **Realtime → Settings**: que los canales públicos estén permitidos. La alcancía usa un canal *broadcast* llamado `piggy-bank`. Si lo desactivas, igual se actualiza cada 30 segundos.
 

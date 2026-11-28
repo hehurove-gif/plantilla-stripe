@@ -183,6 +183,8 @@ Settings → Build → Variables and secrets. Vite las incrusta en el JS al comp
 | `VITE_INSURANCE_LABEL` | `Seguro de accidentes` | No |
 | `VITE_FOUNDATION_GOAL_CENTS` | `5000000` | No |
 | `VITE_QR_LOGO_URL` | `/qr-logo.svg` | No |
+| `VITE_AUTH_PROVIDERS` | `google,apple` | No (default `google`). Cada uno debe estar activado en Supabase |
+| `VITE_AUTH_EMAIL` | `true` | No. `false` oculta registro con correo |
 | `NODE_VERSION` | `20` | Recomendada |
 
 > Nunca pongas aquí `STRIPE_SECRET_KEY`, `PASS_QR_SECRET` ni la service role key: todo lo que empieza con `VITE_` termina visible en el navegador.
@@ -227,7 +229,7 @@ npm run deploy          # deploy manual (requiere `npx wrangler login`)
 ## Usuarios, QR de entrada y acceso
 
 ### Cómo funciona
-1. El usuario **crea su cuenta** (Supabase Auth, correo + contraseña). Un trigger crea su fila en `public.profiles`.
+1. El usuario **crea su cuenta** con un clic en "Continuar con Google" (o Apple, Facebook, Microsoft, Discord), o con correo y contraseña. Un trigger crea su fila en `public.profiles` con el nombre que mande el proveedor. Configuración de proveedores: [guía, A5b](docs/GUIA-SUPABASE-STRIPE.md).
 2. Para comprar boletos **debe tener sesión**: la orden queda ligada a su `user_id`. Las donaciones pueden ser anónimas.
 3. Al regresar de Stripe, `/gracias` **no asume que pagó**: consulta `order-status`, que pregunta a Stripe y confirma la orden aunque el webhook no haya llegado. Estados: verificando → ✓ pagado / en proceso (OXXO) / no se completó / reembolsado.
 4. Con al menos un boleto pagado, `my-pass` devuelve su QR. El QR es **uno por usuario**: si compra 3 boletos (en una o varias compras), el mismo QR deja pasar a 3 personas.
