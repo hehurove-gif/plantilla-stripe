@@ -1,6 +1,6 @@
 # Plantilla Stripe · Boletos + Fundación
 
-Plantilla para vender **entradas a un evento** con Stripe, donde:
+Plantilla para vender **entradas a un evento** con Stripe. Incluye:
 
 - El comprador ve el desglose **precio + seguro de accidentes + cargo por servicio** (el cargo cubre la comisión de Stripe).
 - **10% del precio del boleto** va a la fundación; sobre el resto se aplica un % de comisión configurable.
